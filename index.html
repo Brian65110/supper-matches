@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Supper Matches Dashboard</title>
+    <script src="https://tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-white font-sans antialiased">
+
+    <!-- Header Navigation -->
+    <header class="border-b border-slate-900 bg-slate-950/80 backdrop-blur sticky top-0 z-50 px-6 py-4 flex justify-between items-center">
+        <div class="flex items-center gap-3">
+            <div class="h-3 w-3 rounded-full bg-emerald-500 animate-ping"></div>
+            <h1 class="text-xl font-black tracking-wider">SUPPER <span class="text-emerald-400">MATCHES</span></h1>
+        </div>
+        <div class="flex items-center gap-4">
+            <button id="audio-toggle" class="text-xs font-mono bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-lg text-amber-400 hover:bg-slate-800 transition">
+                🔊 Audio: Enabled
+            </button>
+            <div class="text-xs font-mono bg-slate-900 border border-slate-800 px-3 py-1.5 rounded-lg text-slate-400">
+                System Synchronized (15s Loop)
+            </div>
+        </div>
+    </header>
+
+    <!-- Market Matrix Grid Container -->
+    <main class="max-w-7xl mx-auto px-4 py-12">
+        <div id="grid-container" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <!-- Cards will automatically generate here via JavaScript -->
+        </div>
+    </main>
+
+    <script>
+        const symbols = ["R_10", "R_25", "R_50", "R_75", "R_100"];
+        const gridContainer = document.getElementById("grid-container");
+        let audioEnabled = true;
+        let playedAlertThisCycle = false;
+
+        // Create standard names for the indices
+        const symbolNames = {
+            "R_10": "Volatility 10 (1s)",
+            "R_25": "Volatility 25 (1s)",
+            "R_50": "Volatility 50 (1s)",
+            "R_75": "Volatility 75 (1s)",
+            "R_100": "Volatility 100 (1s)"
+        };
+
+        // Initialize audio context for clean built-in beep generation (No external files needed)
+        function playBeep() {
+            if (!audioEnabled) return;
+            try {
+                const ctx = new (window.AudioContext || window.webkitAudioContext)();
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = "sine";
+                osc.frequency.setValueAtTime(880, ctx.currentTime); // Crisp high note
+                gain.gain.setValueAtTime(0.1, ctx.currentTime);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start();
+                osc.stop(ctx.currentTime + 0.15);
+            } catch (e) { console.log("Audio waiting for user click interaction."); }
+        }
+
+        // Toggle Audio Button
+        document.getElementById("audio-toggle").addEventListener("click", () => {
+            audioEnabled = !audioEnabled;
+            document.getElementById("audio-toggle").innerText = audioEnabled ? "🔊 Audio: Enabled" : "🔇 Audio: Muted";
+        });
+
+        // Inject HTML cards dynamically for all tracking indices
+        symbols.forEach(sym => {
+            gridContainer.innerHTML += `
+                <div id="card-${sym}" class="bg-slate-900/40 border border-slate-900 rounded-2xl p-6 transition-all duration-300">
+                    <div class="flex justify-between items-center mb-4">
+                        <span class="text-xs font-bold text-slate-400 tracking-widest uppercase">${symbolNames[sym]}</span>
+                        <span id="pred-${sym}" class="text-xs font-mono font-bold bg-slate-800/80 px-2 py-1 rounded text-emerald-400">Target: --</span>
+                    </div>
+                    <div class="mb-4">
+                        <p class="text-xs text-slate-500 font-medium">Predictor Confidence Level</p>
+                        <h3 class="text-4xl font-black mt-1 text-slate-600" id="conf-${sym}">--%</h3>
+                    </div>
+                    
+                    <!-- Frequency Bar Graph Tracker Module -->
+                    <div class="mb-6 bg-slate-950/60 p-3 rounded-xl border border-slate-900/80">
+                        <p class="text-[10px] uppercase tracking-wider text-slate-500 font-bold mb-2">Live Digit Weight Distribution</p>
+                        <div id="bars-${sym}" class="grid grid-cols-10 gap-1 h-12 items-end">
+                            ${Array(10).fill(0).map((_, i) => `<div class="bg-slate-800 rounded-sm w-full transition-all duration-200" style="height: 20%"></div>`).join('')}
+                        </div>
+                        <div class="grid grid-cols-10 gap-1 text-[9px] text-center font-mono text-slate-600 mt-1 font-bold">
+                            ${Array(10).fill(0).map((_, i) => `<div>${i}</div>`).join('')}
+                        </div>
+                    </div>
+
+                    <div id="action-${sym}" class="w-full">
+                        <div class="text-center py-3.5 bg-slate-900 border border-slate-800/50 rounded-xl text-sm font-semibold text-amber-500 font-mono">
+                            Awaiting Sync Loop...
+                        </div>
+                    </div>
+                </div>
+            `;
+        });
+
+    
+const wsProtocol = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
+const ws = new WebSocket(`${wsProtocol}${window.location.host}`);
+ 
+        ws.onmessage = (event) => {
+            const data = JSON.parse(event.data);
+
+            if (data.type === "CYCLE_UPDATE") {
+                const seconds = data.timer;
+
+                // Play audio alert instantly when entering the 5-second trade entry phase
+                if (seconds === 5 && !playedAlertThisCycle) {
+                    playBeep();
+                    playedAlertThisCycle = true;
+                }
+                if (seconds > 5) playedAlertThisCycle = false; // Reset alert flag for next loop
+
+                Object.keys(data.stats).forEach(symbol => {
+                    const market = data.stats[symbol];
+                    const card = document.getElementById(`card-${symbol}`);
+                    const confText = document.getElementById(`conf-${symbol}`);
+                    const predText = document.getElementById(`pred-${symbol}`);
+                    const actionContainer = document.getElementById(`action-${symbol}`);
+                    const barsContainer = document.getElementById(`bars-${symbol}`);
+
+                    if (!card) return;
+
+                    // Update live visual weight chart distributions
+                    if (market.frequencies) {
+                        const totalTicks = market.frequencies.reduce((a, b) => a + b, 0) || 1;
+                        const maxFreq = Math.max(...market.frequencies) || 1;
+                        barsContainer.innerHTML = market.frequencies.map((freq, index) => {
+                            const pct = Math.max(15, (freq / maxFreq) * 100);
+                            const isPeak = index === market.prediction && seconds <= 5;
+                            const barColor = isPeak ? 'bg-emerald-500' : 'bg-slate-700';
+                            return `<div class="${barColor} rounded-sm w-full transition-all duration-300" style="height: ${pct}%"></div>`;
+                        }).join('');
+                    }
+
+                    if (seconds > 5) {
+                        // Phase A: Analysis Tracking Matrix Mode
+                        card.className = "bg-slate-900/40 border border-slate-900 rounded-2xl p-6 transition-all duration-300";
+                        confText.innerText = "--%";
+                        confText.className = "text-4xl font-black mt-1 text-slate-600";
+                        predText.innerText = "Target: --";
+                        
+                        actionContainer.innerHTML = `
+                            <div class="text-center py-3.5 bg-slate-900/90 border border-slate-800/50 rounded-xl text-sm font-bold text-amber-400 font-mono animate-pulse tracking-wide">
+                                Entry in ${seconds - 5}s
+                            </div>
+                        `;
+                    } else {
+                        // Phase B: Target Locked & Signal Confirmed Mode
+                        card.className = "bg-slate-900 border border-emerald-500/30 shadow-[0_0_30px_rgba(16,185,129,0.04)] rounded-2xl p-6 transition-all duration-300";
+                        confText.innerText = `${market.confidence}%`;
+                        confText.className = "text-4xl font-black mt-1 text-emerald-400";
+                        predText.innerText = `Target: ${market.prediction}`;
+
+                        const tradeUrl = `https://deriv.com{symbol}&form_name=digit&duration_amount=1&duration_unit=t&prediction=${market.prediction}`;
+
+                        actionContainer.innerHTML = `
+                            <a href="${tradeUrl}" target="_blank" class="w-full block py-3.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-center text-sm rounded-xl tracking-wider transition-all shadow-lg shadow-emerald-500/10">
+                                TRADE NOW
+                            </a>
+                        `;
+                    }
+                });
+            }
+        };
+    </script>
+</body>
+</html>
